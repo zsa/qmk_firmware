@@ -300,14 +300,20 @@ layer_state_t layer_state_set_kb(layer_state_t state) {
 #    ifdef COMMUNITY_MODULE_WIRELESS_ENABLE
     /* PB5 belongs to the firmware-update indication while it runs. */
     if (!zsa_wireless_dfu_led_red_owned())
+        STATUS_LED_1((layer & (1 << 0)) || zsa_wireless_low_battery_left_lit());
+#    else
+    STATUS_LED_1(layer & (1 << 0));
 #    endif
-        STATUS_LED_1(layer & (1 << 0));
 #    ifdef COMMUNITY_MODULE_WIRELESS_ENABLE
     /* PB4 belongs to the update indication while it runs. */
     if (!zsa_wireless_dfu_led_green_owned())
 #    endif
         STATUS_LED_2(layer & (1 << 1));
+#    ifdef COMMUNITY_MODULE_WIRELESS_ENABLE
+    STATUS_LED_3((layer & (1 << 2)) || zsa_wireless_low_battery_right_lit());
+#    else
     STATUS_LED_3(layer & (1 << 2));
+#    endif
 #    if !defined(CAPS_LOCK_STATUS)
     STATUS_LED_4(layer & (1 << 3));
 #    endif
@@ -338,10 +344,35 @@ void zsa_wireless_dfu_led(uint8_t green, uint8_t red) {
     }
 
     if (red == ZSA_STATUS_LED_RELEASE) {
-        STATUS_LED_1(layer & (1 << 0));
+        STATUS_LED_1((layer & (1 << 0)) || zsa_wireless_low_battery_left_lit());
     } else {
         STATUS_LED_1(red == ZSA_STATUS_LED_ON);
     }
+}
+
+/* Low-battery flash: left red on PB5 (STATUS_LED_1), right red on GPB7
+ * (STATUS_LED_3). RELEASE hands each back to its layer bit. Left red yields
+ * to the update indication, right red to the dynamic macro blink. */
+void zsa_wireless_low_battery_led(uint8_t left_red, uint8_t right_red) {
+#    ifdef COMMUNITY_MODULE_ORYX_ENABLE
+    if (rawhid_state.status_led_control) {
+        return;
+    }
+#    endif
+    if (is_launching || !keyboard_config.led_level) {
+        return;
+    }
+    uint8_t layer = get_highest_layer(layer_state);
+
+    if (!zsa_wireless_dfu_led_red_owned()) {
+        STATUS_LED_1(left_red == ZSA_STATUS_LED_ON || (layer & (1 << 0)));
+    }
+#    if defined(DEFERRED_EXEC_ENABLE) && defined(DYNAMIC_MACRO_ENABLE)
+    if (dynamic_macro_token != INVALID_DEFERRED_TOKEN) {
+        return;
+    }
+#    endif
+    STATUS_LED_3(right_red == ZSA_STATUS_LED_ON || (layer & (1 << 2)));
 }
 #endif
 
