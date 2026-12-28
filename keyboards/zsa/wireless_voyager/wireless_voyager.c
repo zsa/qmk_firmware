@@ -430,16 +430,8 @@ void zsa_wireless_vbus_changed(bool present) {
     gpio_write_pin(A15, present);
 }
 
-/* Ignition's "soft-enter DFU" flag: RTC backup register 10, read and cleared
- * once by the bootloader on the next boot. The backup domain survives a system
- * reset. ChibiOS enables the PWR clock and leaves PWR_CR_DBP set, but set it
- * again so the write does not depend on that. */
-#define IGNITION_DFU_MAGIC 0x424C
-
 void zsa_wireless_enter_bootloader(void) {
-    PWR->CR |= PWR_CR_DBP;
-    RTC->BKP10R = IGNITION_DFU_MAGIC;
-    NVIC_SystemReset();
+    bootloader_jump();
 }
 #endif
 
@@ -630,52 +622,18 @@ void eeconfig_init_kb(void) { // EEPROM is getting reset!
     eeconfig_init_user();
 }
 
-// STM32 system bootloader address for F303
-#define STM32_SYSMEM_ADDRESS 0x1FFFD800
-#define BOOTLOADER_MAGIC 0xDEADBEEF
+/* Ignition's "soft-enter DFU" flag: RTC backup register 10, read and cleared
+ * once by the bootloader on the next boot. The backup domain survives a system
+ * reset. ChibiOS enables the PWR clock and leaves PWR_CR_DBP set, but set it
+ * again so the write does not depend on that. */
+#define IGNITION_DFU_MAGIC 0x424C
 
-extern uint32_t __ram0_end__;
-
-static volatile uint32_t *magic_addr(void) {
-    /* Last 4 bytes of RAM — hide the arithmetic from -Warray-bounds */
-    volatile uintptr_t p = (uintptr_t)&__ram0_end__ - 4;
-    return (volatile uint32_t *)p;
-}
-
-__attribute__((weak)) void bootloader_jump(void) {
-    *magic_addr() = BOOTLOADER_MAGIC;
+void bootloader_jump(void) {
+    PWR->CR |= PWR_CR_DBP;
+    RTC->BKP10R = IGNITION_DFU_MAGIC;
     NVIC_SystemReset();
 }
 
-__attribute__((weak)) void mcu_reset(void) {
+void mcu_reset(void) {
     NVIC_SystemReset();
-}
-
-void enter_bootloader_mode_if_requested(void) {
-    if (*magic_addr() == BOOTLOADER_MAGIC) {
-        *magic_addr() = 0;
-
-        struct {
-            uint32_t stack_top;
-            void (*entrypoint)(void);
-        } const *bootloader = (const void *)STM32_SYSMEM_ADDRESS;
-
-        __disable_irq();
-
-        SysTick->CTRL = 0;
-        SysTick->VAL  = 0;
-        SysTick->LOAD = 0;
-
-        for (int i = 0; i < ARRAY_SIZE(NVIC->ICER); i++) {
-            NVIC->ICER[i] = 0xFFFFFFFF;
-            NVIC->ICPR[i] = 0xFFFFFFFF;
-        }
-
-        __set_CONTROL(0);
-        __set_MSP(bootloader->stack_top);
-        __enable_irq();
-
-        bootloader->entrypoint();
-        while (true) {}
-    }
 }
